@@ -281,6 +281,7 @@ At least one of the three filters is required. Filters are independent (characte
 | `download(file_or_url, dest)` | Write to disk |
 | `upload_file(activity, source, *, filename=None, description=None, metadata=None, visibility=None)` | Path, bytes, or file-like; `metadata` dict → custom file fields, `visibility` `P` / `U` / `I` |
 | `update_file_metadata(activity, file, *, metadata=None, description=None, visibility=None, rename_to=None)` | Edit an uploaded file group (by id, basename or dict); `metadata` merges by label |
+| `upload_files(activity, files, *, folder=None)` | Up to 10 paths (100 MB) in one all-or-none request; `folder` is kept as each file's folder (needs a LiST build with `Folder`; older ones ignore it) |
 | `upload_dashboard(activity, source, *, filename=None, description=None)` | HTML dashboard; shown in the activity view, not just attached |
 | `upload_activity_file` / `delete_activity_file` | Lower-level variants |
 
@@ -385,6 +386,8 @@ python examples/sample_stats.py --syn-instrument MBE2 --grown-after 2026-01-01
 python examples/analyze_sample.py SAMPLE_ID --date 2026-09-21
 python examples/pipeline_create.py
 python examples/upload_with_metadata.py ACTIVITY_ID scan.csv --meta Technique=XRD
+python examples/upload_folder.py ACTIVITY_ID ./results --dry-run   # folder tree, keeps each file's folder
+python examples/upload_folder.py CHAR_ID ./results --sample SAMPLE   # activity by Characterization ID
 python examples/upload_sample_dashboard.py SAMPLE_ID ACTIVITY_ID dashboard.html
 ```
 

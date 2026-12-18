@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import logging
 import mimetypes
+from contextlib import ExitStack
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, BinaryIO, Iterable, Literal
+from typing import Any, BinaryIO, Iterable, Literal, Sequence
 from urllib.parse import quote, urljoin
 
 import requests
@@ -1036,6 +1037,36 @@ class Client:
             processing_method=processing_method,
             processing_relation=processing_relation,
         )
+
+    def upload_files(
+        self,
+        activity: int | str | dict[str, Any],
+        files: Sequence[str | Path],
+        *,
+        folder: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """
+        POST /api/v{n}/sample-activities/{id}/files/upload-many: up to 10 files (100 MB together), all or none.
+
+        ``folder`` is the subfolder the files came from (``"Analysis"``, ``"RHEED/Analysis"``), kept as the
+        files' ``folder``; a name another folder already has is stored as ``<folder>_<name>``. Needs a server
+        with the ``Folder`` field (older ones ignore it). Returns the file groups, in the order of ``files``.
+        """
+        aid = ids.activity_id(activity)
+        with ExitStack() as stack:
+            parts = [
+                ("UploadFile", (Path(f).name, stack.enter_context(Path(f).open("rb")), _guess_mime_type(Path(f).name)))
+                for f in files
+            ]
+            resp = self._request(
+                "POST",
+                self._api(f"sample-activities/{aid}/files/upload-many"),
+                files=parts,
+                data=[("Folder", folder)] if folder else None,
+                timeout=600,
+            )
+        self._raise(resp, f"POST sample-activities/{aid}/files/upload-many")
+        return resp.json()
 
     def upload_dashboard(
         self,
