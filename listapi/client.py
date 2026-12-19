@@ -57,6 +57,7 @@ class Client:
         self.jwt = jwt
         self.api_version = api_version
         self.jwt_expiration = jwt_expiration
+        self._upload_many_missing = False  # set once upload-many answered 404/405 for an existing activity
         self._session = requests.Session()
         if jwt:
             self._session.headers["Authorization"] = f"Bearer {jwt}"
@@ -1007,9 +1008,13 @@ class Client:
         source_file_ids: Iterable[int] | None = None,
         processing_method: str | None = None,
         processing_relation: str | None = None,
+        folder: str | None = None,
     ) -> dict[str, Any]:
         """
         POST /api/v{n}/sample-activities/{id}/files/upload (plain attachment).
+
+        ``folder`` is the subfolder the file came from (sample activities only; other activities answer
+        400). Same rules as :meth:`upload_files`. A server without the ``Folder`` field ignores it.
 
         ``metadata`` becomes the file's custom metadata fields (label → value, in
         dict order). A value is stringified; pass ``{"value": ..., "type": "Number"}``
@@ -1036,6 +1041,7 @@ class Client:
             source_file_ids=source_file_ids,
             processing_method=processing_method,
             processing_relation=processing_relation,
+            folder=folder,
         )
 
     def upload_files(
@@ -1046,27 +1052,50 @@ class Client:
         folder: str | None = None,
     ) -> list[dict[str, Any]]:
         """
-        POST /api/v{n}/sample-activities/{id}/files/upload-many: up to 10 files (100 MB together), all or none.
+        Upload up to 10 files (100 MB together) to a sample activity, optionally into ``folder``.
+
+        Tries POST /api/v{n}/sample-activities/{id}/files/upload-many first: one request, all or none.
+        A server without that route answers 404 or 405; the files are then sent one at a time through
+        :meth:`upload_file` (``files/upload``, same ``Folder`` field), which is not all or none: a failure
+        part-way leaves the earlier files uploaded. The route is probed once per client, later calls go
+        straight to the fallback.
 
         ``folder`` is the subfolder the files came from (``"Analysis"``, ``"RHEED/Analysis"``), kept as the
         files' ``folder``; a name another folder already has is stored as ``<folder>_<name>``. Needs a server
         with the ``Folder`` field (older ones ignore it). Returns the file groups, in the order of ``files``.
         """
         aid = ids.activity_id(activity)
-        with ExitStack() as stack:
-            parts = [
-                ("UploadFile", (Path(f).name, stack.enter_context(Path(f).open("rb")), _guess_mime_type(Path(f).name)))
-                for f in files
-            ]
-            resp = self._request(
-                "POST",
-                self._api(f"sample-activities/{aid}/files/upload-many"),
-                files=parts,
-                data=[("Folder", folder)] if folder else None,
-                timeout=600,
-            )
-        self._raise(resp, f"POST sample-activities/{aid}/files/upload-many")
-        return resp.json()
+        if not self._upload_many_missing:
+            with ExitStack() as stack:
+                parts = [
+                    ("UploadFile", (Path(f).name, stack.enter_context(Path(f).open("rb")), _guess_mime_type(Path(f).name)))
+                    for f in files
+                ]
+                resp = self._request(
+                    "POST",
+                    self._api(f"sample-activities/{aid}/files/upload-many"),
+                    files=parts,
+                    data=[("Folder", folder)] if folder else None,
+                    timeout=600,
+                )
+            if resp.status_code not in (404, 405):
+                self._raise(resp, f"POST sample-activities/{aid}/files/upload-many")
+                return resp.json()
+            # 404 / 405: no such route on this server (405 when the path exists for other verbs only), or no
+            # such activity. The first single upload tells them apart.
+            logger.info("upload-many answered %s; uploading one file at a time", resp.status_code)
+        uploaded = []
+        for f in files:
+            result = self.upload_file(aid, Path(f), folder=folder)
+            uploaded.append(result)
+            self._upload_many_missing = True  # the first single upload worked, so the activity exists
+            if folder and not any(x.get("folder") for x in result.get("files") or [] if isinstance(x, dict)):
+                logger.warning(
+                    "Uploaded %s but the response shows no folder: this server probably ignores the Folder field "
+                    "(files land on the activity itself).",
+                    Path(f).name,
+                )
+        return uploaded
 
     def upload_dashboard(
         self,
@@ -1150,6 +1179,7 @@ class Client:
         processing_relation: str | None = None,
         require_html: bool = False,
         feature: str | None = None,
+        folder: str | None = None,
     ) -> dict[str, Any]:
         aid = ids.activity_id(activity)
         name, content = _read_upload_source(source, filename=filename)
@@ -1161,6 +1191,8 @@ class Client:
         data: list[tuple[str, str]] = []
         if description:
             data.append(("Description", description))
+        if folder:
+            data.append(("Folder", folder))
         if visibility is not None:
             # Form binding parses the enum member name, not the P/U/I wire value.
             data.append(("Visibility", _VISIBILITY_FORM_NAMES[_visibility_code(visibility)]))

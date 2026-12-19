@@ -6,9 +6,12 @@ sent without one). Requests carry at most 10 files and about 100 MB (the server'
 the same name from the same folder replaces the earlier file. A request is stored all or none; a failed one is
 reported and the script goes on.
 
+A server without upload-many (404 or 405) gets the files one at a time through files/upload, which takes the same
+Folder field; that path is not all or none.
+
 ACTIVITY is the numeric activity id, or a Characterization ID (any non-numeric value). A Characterization ID is
-looked up among the activities of --sample SAMPLE (label or id): the activity whose id-like fields (charId,
-characterizationId, label, name, ...) equal it, ignoring case. No match, or more than one, lists the candidates.
+looked up among the activities of --sample SAMPLE (label or id), in-situ ones included: the activity whose
+charId (or label, name, ...) equals it, ignoring case. No match, or more than one, lists the candidates.
 
 Usage:
   python examples/upload_folder.py 1234 "/data/XRD4_MBE1-250224A-SI_250227" [--dry-run]
@@ -61,13 +64,22 @@ def split_into_batches(files: list[Path]) -> list[list[Path]]:
     return batches
 
 
+def _flatten(rows: list[dict]) -> list[dict]:
+    """The activities and, recursively, their in-situ characterizations (nested in the list response)."""
+    out: list[dict] = []
+    for row in rows:
+        out.append(row)
+        out.extend(_flatten([r for r in row.get("inSituCharacterizations") or [] if isinstance(r, dict)]))
+    return out
+
+
 def resolve_activity(client, activity: str, sample: str | None) -> int:
     """Numeric ids pass through; anything else is a Characterization ID looked up on ``sample``."""
     if activity.isdigit():
         return int(activity)
     if not sample:
         raise ValueError(f"{activity!r} is not a numeric id: give --sample SAMPLE to look it up as a Characterization ID")
-    rows = client.activities(sample, kind="char")
+    rows = _flatten(client.activities(sample))
     wanted = activity.strip().lower()
     hits = [r for r in rows if any(str(r.get(f) or "").strip().lower() == wanted for f in _ID_FIELDS)]
     if len(hits) != 1:

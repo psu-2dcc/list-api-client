@@ -11,20 +11,32 @@ from pathlib import Path
 import requests
 from requests.adapters import BaseAdapter
 
-from listapi import Client
+from listapi import Client, NotFoundError
 
 
 class FakeServer(BaseAdapter):
+    """Activity 7 exists. ``has_many`` False mimics a server without files/upload-many."""
+
     def __init__(self) -> None:
         super().__init__()
         self.calls: list[requests.PreparedRequest] = []
+        self.has_many = True
+        self.missing_status = 404
 
     def send(self, request, **kwargs):  # type: ignore[no-untyped-def]
         self.calls.append(request)
         resp = requests.Response()
-        ok = request.method == "POST" and request.path_url.endswith("/sample-activities/7/files/upload-many")
-        resp.status_code = 200 if ok else 404
-        resp._content = json.dumps([{"id": 1}] if ok else {}).encode()
+        path = request.path_url
+        many = request.method == "POST" and path.endswith("/sample-activities/7/files/upload-many")
+        one = request.method == "POST" and path.endswith("/sample-activities/7/files/upload")
+        ok = (many and self.has_many) or one
+        resp.status_code = 200 if ok else (self.missing_status if many else 404)
+        payload: object = {}
+        if many and ok:
+            payload = [{"id": 1}]
+        elif one:
+            payload = {"id": 2}
+        resp._content = json.dumps(payload).encode()
         resp.headers["Content-Type"] = "application/json"
         resp.request = request
         resp.url = request.url
@@ -81,6 +93,49 @@ class UploadFilesTests(unittest.TestCase):
                 self.client.upload_files(7, [path], folder="x")
         self.assertEqual(len(opened), 1)
         self.assertTrue(all(fh.closed for fh in opened))
+
+    def _files(self, tmp: str) -> list[Path]:
+        out = []
+        for name in ("a.csv", "b.txt"):
+            p = Path(tmp) / name
+            p.write_bytes(name.encode())
+            out.append(p)
+        return out
+
+    def test_falls_back_to_single_uploads_on_404(self) -> None:
+        self.server.has_many = False
+        with tempfile.TemporaryDirectory() as tmp:
+            out = self.client.upload_files(7, self._files(tmp), folder="raw")
+        self.assertEqual(out, [{"id": 2}, {"id": 2}])
+        paths = [c.path_url for c in self.server.calls]
+        self.assertTrue(paths[0].endswith("/files/upload-many"))
+        self.assertEqual([p.rsplit("/", 1)[1] for p in paths[1:]], ["upload", "upload"])
+        for call in self.server.calls[1:]:
+            body = call.body if isinstance(call.body, bytes) else call.body.read()
+            self.assertIn(b'name="Folder"\r\n\r\nraw', body)
+
+    def test_falls_back_on_405_too(self) -> None:
+        self.server.has_many = False
+        self.server.missing_status = 405
+        with tempfile.TemporaryDirectory() as tmp:
+            out = self.client.upload_files(7, self._files(tmp), folder="raw")
+        self.assertEqual(out, [{"id": 2}, {"id": 2}])
+
+    def test_fallback_is_remembered(self) -> None:
+        self.server.has_many = False
+        with tempfile.TemporaryDirectory() as tmp:
+            files = self._files(tmp)
+            self.client.upload_files(7, files)
+            self.server.calls.clear()
+            self.client.upload_files(7, files)
+        self.assertEqual(len(self.server.calls), 2)
+        self.assertTrue(all(c.path_url.endswith("/files/upload") for c in self.server.calls))
+
+    def test_unknown_activity_is_a_plain_404(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(NotFoundError):
+                self.client.upload_files(8, self._files(tmp))
+        self.assertFalse(self.client._upload_many_missing)
 
 
 if __name__ == "__main__":

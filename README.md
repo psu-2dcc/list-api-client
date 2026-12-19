@@ -279,9 +279,9 @@ At least one of the three filters is required. Filters are independent (characte
 | `file_bytes(file_or_url_or_activity)` | Download into memory (small CSV / spectra) |
 | `file_stream(file_or_url)` | Streaming `Response` |
 | `download(file_or_url, dest)` | Write to disk |
-| `upload_file(activity, source, *, filename=None, description=None, metadata=None, visibility=None)` | Path, bytes, or file-like; `metadata` dict → custom file fields, `visibility` `P` / `U` / `I` |
+| `upload_file(activity, source, *, filename=None, description=None, metadata=None, visibility=None, folder=None)` | Path, bytes, or file-like; `metadata` dict → custom file fields, `visibility` `P` / `U` / `I` |
 | `update_file_metadata(activity, file, *, metadata=None, description=None, visibility=None, rename_to=None)` | Edit an uploaded file group (by id, basename or dict); `metadata` merges by label |
-| `upload_files(activity, files, *, folder=None)` | Up to 10 paths (100 MB) in one all-or-none request; `folder` is kept as each file's folder (needs a LiST build with `Folder`; older ones ignore it) |
+| `upload_files(activity, files, *, folder=None)` | Up to 10 paths (100 MB) in one all-or-none request (`upload-many`); on a 404 / 405 (route not deployed) one `upload_file` per file instead, not all or none; `folder` is kept as each file's folder (needs a LiST build with `Folder`; older ones ignore it) |
 | `upload_dashboard(activity, source, *, filename=None, description=None)` | HTML dashboard; shown in the activity view, not just attached |
 | `upload_activity_file` / `delete_activity_file` | Lower-level variants |
 
